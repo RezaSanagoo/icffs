@@ -29,6 +29,12 @@ export function useUpdateSettings() {
 }
 
 // Local storage fallback for settings
+const defaultSettings: Settings = {
+  storyInsightsVisible: true,
+  storyExpirationDuration: 24,
+  compressionLevel: 'medium',
+}
+
 const SETTINGS_KEY = 'insta_analytics_settings'
 
 export function useLocalSettings() {

@@ -1,7 +1,6 @@
 """
 Django settings for insta_analytics project.
 """
-import os
 from pathlib import Path
 from decouple import config
 
@@ -11,6 +10,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Security
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-change-in-production')
 DEBUG = config('DEBUG', default=True, cast=bool)
+if not DEBUG and SECRET_KEY.startswith('django-insecure'):
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured('Set a real SECRET_KEY in the environment when DEBUG is off.')
 ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
@@ -69,32 +71,39 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 
 # Database
+# Credentials come from the environment (.env), never from source control.
+# DB_ENGINE=sqlite gives a local SQLite database for development and tests.
+DB_ENGINE = config('DB_ENGINE', default='mysql')
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.mysql',
-        'NAME': "dbivmm_db",
-        'USER': "root",
-        'PASSWORD': "lB9cEYknLU3g9unHhlPg",
-        'HOST': "remote.runflare.com",
-        'PORT': "31332",
-        'OPTIONS': {
-            'charset': 'utf8mb4',
-            'init_command': (
-                "SET sql_mode='STRICT_TRANS_TABLES';"
-                "SET default_storage_engine=INNODB;"  # ← جداول جدید همیشه InnoDB میشن
-            ),
+if DB_ENGINE == 'sqlite':
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
         }
     }
-}
-
-# # --- SQLite config (active) ---
-# DATABASES = {
-#     'default': {
-#         'ENGINE': 'django.db.backends.sqlite3
-#         'NAME': BASE_DIR / 'db.sqlite3',
-#     }
-# }
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.mysql',
+            'NAME': config('DB_NAME'),
+            'USER': config('DB_USER'),
+            'PASSWORD': config('DB_PASSWORD'),
+            'HOST': config('DB_HOST'),
+            'PORT': config('DB_PORT', default='3306'),
+            # Reuse connections to the remote database instead of opening a
+            # new TCP/TLS connection on every request.
+            'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=60, cast=int),
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {
+                'charset': 'utf8mb4',
+                'init_command': (
+                    "SET sql_mode='STRICT_TRANS_TABLES';"
+                    "SET default_storage_engine=INNODB;"
+                ),
+            },
+        }
+    }
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -134,6 +143,27 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# Hardening that only makes sense behind HTTPS in production.
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+
+# Uploads larger than this are streamed to disk instead of kept in memory.
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'console': {'class': 'logging.StreamHandler'}},
+    'loggers': {
+        'stories': {'handlers': ['console'], 'level': config('LOG_LEVEL', default='INFO')},
+    },
+}
+
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -157,6 +187,12 @@ REST_FRAMEWORK = {
         'rest_framework.parsers.MultiPartParser',
         'rest_framework.parsers.FormParser',
     ],
+
+    # Public write endpoints (story views / interactions) are rate limited so
+    # a single client cannot flood the analytics tables.
+    'DEFAULT_THROTTLE_RATES': {
+        'story_events': config('STORY_EVENTS_THROTTLE', default='120/min'),
+    },
 }
 
 

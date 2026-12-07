@@ -324,9 +324,11 @@ Features:
 Environment variables (`.env`):
 - `SECRET_KEY`: Django secret key
 - `DEBUG`: Debug mode (True/False)
-- `DATABASE_URL`: PostgreSQL connection string (optional)
-- `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`: Database settings
-- `ALLOWED_HOSTS`: Comma-separated list of allowed hosts
+- `DB_ENGINE`: `mysql` (default) or `sqlite` for local development and tests
+- `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`: MySQL settings (required when `DB_ENGINE=mysql`)
+- `DB_CONN_MAX_AGE`: Seconds to keep DB connections open (default: 60)
+- `STORY_EVENTS_THROTTLE`: Rate limit for story view/interaction POSTs (default: `120/min`)
+- `WEB_CONCURRENCY`, `GUNICORN_THREADS`: Gunicorn workers/threads (default: 2/4)
 - `MAX_VIDEO_DURATION_SECONDS`: Max video duration (default: 60)
 - `STORY_EXPIRATION_HOURS`: Story expiration in hours (default: 24)
 

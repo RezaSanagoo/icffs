@@ -1,16 +1,19 @@
 import { StoryInsights } from '../types'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://be.1nsta.ir/api'
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://be.1nsta.ir/api'
 // const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://192.168.1.69:8000/api'
 
-async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> {
+export async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  // Only send Content-Type when there is a body: on a cross-origin GET it
+  // forces an extra CORS preflight request before every API call.
+  const headers: HeadersInit = options?.body
+    ? { 'Content-Type': 'application/json', ...options?.headers }
+    : { ...options?.headers }
+
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     credentials: 'include',
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
+    headers,
   })
 
   if (!response.ok) {

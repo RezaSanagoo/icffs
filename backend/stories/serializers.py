@@ -294,10 +294,14 @@ class StorySerializer(serializers.ModelSerializer):
         return ''
 
     def get_interactiveElements(self, obj):
-        queryset = obj.interactive_elements.filter(is_active=True).order_by(
-            'order',
-            'created_at'
-        )
+        # Use the list prefetched by the view when available (avoids N+1).
+        queryset = getattr(obj, 'active_interactive_elements', None)
+        if queryset is None:
+            queryset = (
+                obj.interactive_elements.filter(is_active=True)
+                .select_related('mention_target', 'link_target')
+                .order_by('order', 'created_at')
+            )
 
         return StoryInteractiveElementSerializer(
             queryset,
@@ -311,7 +315,7 @@ class StorySerializer(serializers.ModelSerializer):
 
         return {
             'id': str(data['id']),
-            'profileId': str(instance.profile.id),
+            'profileId': str(instance.profile_id),
             'mediaUrl': data['mediaUrl'],
             'thumbnailUrl': data['thumbnailUrl'],
             'mediaType': data['mediaType'],
@@ -347,103 +351,6 @@ class StoryInsightsSerializer(serializers.Serializer):
     
     def to_representation(self, instance):
         """Calculate and return insights."""
-        from django.utils import timezone
-        from datetime import timedelta
-        from django.db.models import Count
-        from django.db.models.functions import TruncHour, TruncDay
-        
-        story = instance
-        request = self.context.get('request')
-        views = story.views.all()
-        
-        total_views = views.count()
-        
-        unique_viewers = views.values('viewer_ip', 'viewer_name').distinct().count()
-        
-        reach = unique_viewers
-        impressions = total_views
-        
-        now = timezone.now()
-        story_age = now - story.created_at
-        
-        views_timeline = []
-        
-        if story_age < timedelta(hours=24):
-            hourly_views = (
-                views
-                .annotate(hour=TruncHour('created_at'))
-                .values('hour')
-                .annotate(count=Count('id'))
-                .order_by('hour')
-            )
-            views_timeline = [
-                {
-                    'time': item['hour'].isoformat(),
-                    'count': item['count']
-                }
-                for item in hourly_views
-            ]
-        else:
-            daily_views = (
-                views
-                .annotate(day=TruncDay('created_at'))
-                .values('day')
-                .annotate(count=Count('id'))
-                .order_by('day')
-            )
-            views_timeline = [
-                {
-                    'time': item['day'].isoformat(),
-                    'count': item['count']
-                }
-                for item in daily_views
-            ]
-
-        # Random viewers from Viewer table
-        viewers_limit = 10
-
-        if total_views > 0:
-            viewers_limit = min(total_views, 10)
-
-        random_viewers = Viewer.objects.order_by('?')[:viewers_limit]
-
-        viewers_data = []
-        for viewer in random_viewers:
-            avatar_url = ''
-
-            if viewer.avatar:
-                if request:
-                    avatar_url = request.build_absolute_uri(viewer.avatar.url)
-                else:
-                    avatar_url = viewer.avatar.url
-
-            viewers_data.append({
-                'id': viewer.id,
-                'name': viewer.name,
-                'avatarUrl': avatar_url,
-            })
-        
-        followers_count = int(reach * 0.8)
-        non_followers_count = reach - followers_count
-
-        return {
-            'insights': {
-                'totalViews': total_views,
-                'uniqueViewers': unique_viewers,
-                'reach': reach,
-                'impressions': impressions,
-                'viewsTimeline': views_timeline,
-                'viewers': viewers_data,
-                'followersReach': followers_count,
-                'nonFollowersReach': non_followers_count,
-            }
-        }
-
-    """Serializer for story insights."""
-    
-    def to_representation(self, instance):
-        """Calculate and return insights."""
-        import random
         from django.utils import timezone
         from datetime import timedelta
         from django.db.models import Count
