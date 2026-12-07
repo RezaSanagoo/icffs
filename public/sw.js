@@ -1,4 +1,4 @@
-const CACHE_NAME = 'insta-analytics-v1'
+const CACHE_NAME = 'insta-analytics-v2'
 const URLS_TO_CACHE = [
   '/',
   '/index.html',
@@ -32,6 +32,14 @@ self.addEventListener('activate', event => {
 // Fetch event - Network first, fallback to cache
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') {
+    return
+  }
+
+  // Only cache this app's own static files. API responses (profile, stories,
+  // insights) and cross-origin media must always come fresh from the network,
+  // and must not pile up in the browser cache.
+  const url = new URL(event.request.url)
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return
   }
 

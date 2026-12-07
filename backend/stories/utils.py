@@ -1,14 +1,20 @@
 """
 Media processing utilities for stories.
 """
+import logging
 import os
+import shutil
 import subprocess
 import tempfile
 from io import BytesIO
 from PIL import Image
 from django.core.files.base import ContentFile
-from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+# Hard cap so a malformed upload can't pin a worker forever.
+FFMPEG_TIMEOUT_SECONDS = 300
 
 
 def process_image(image_file, max_width=None, quality=None):
@@ -71,9 +77,11 @@ def process_video(video_file, max_resolution=None, max_duration=None):
     max_duration = max_duration or getattr(settings, 'MAX_VIDEO_DURATION_SECONDS', 60)
     
     # Create temporary files
-    temp_dir = tempfile.gettempdir()
-    temp_input = os.path.join(temp_dir, f'input_{video_file.name}')
-    temp_output = os.path.join(temp_dir, f'output_{video_file.name}')
+    # A private directory per call: uploads often share names like
+    # "video.mp4", so fixed paths in /tmp would let requests clobber each other.
+    temp_dir = tempfile.mkdtemp(prefix='story_')
+    temp_input = os.path.join(temp_dir, 'input')
+    temp_output = os.path.join(temp_dir, 'output.mp4')
     
     # Save uploaded file temporarily
     with open(temp_input, 'wb') as f:
@@ -102,38 +110,29 @@ def process_video(video_file, max_resolution=None, max_duration=None):
     
     try:
         # Run FFmpeg
-        result = subprocess.run(
+        subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            check=True
+            check=True,
+            timeout=FFMPEG_TIMEOUT_SECONDS,
         )
         
         # Read processed video
         with open(temp_output, 'rb') as f:
             video_content = f.read()
         
-        # Cleanup
-        os.remove(temp_input)
-        os.remove(temp_output)
+        shutil.rmtree(temp_dir, ignore_errors=True)
         
         # Return as ContentFile
         filename = os.path.splitext(video_file.name)[0] + '.mp4'
         return ContentFile(video_content, name=filename)
         
     except subprocess.CalledProcessError as e:
-        # Cleanup on error
-        if os.path.exists(temp_input):
-            os.remove(temp_input)
-        if os.path.exists(temp_output):
-            os.remove(temp_output)
+        shutil.rmtree(temp_dir, ignore_errors=True)
         raise ValueError(f"Video processing failed: {e.stderr.decode()}")
     except Exception as e:
-        # Cleanup on error
-        if os.path.exists(temp_input):
-            os.remove(temp_input)
-        if os.path.exists(temp_output):
-            os.remove(temp_output)
+        shutil.rmtree(temp_dir, ignore_errors=True)
         raise ValueError(f"Video processing error: {e}")
 
 
@@ -153,10 +152,10 @@ def process_video_with_thumbnail(
     max_duration = max_duration or getattr(settings, 'MAX_VIDEO_DURATION_SECONDS', 60)
     thumbnail_width = thumbnail_width or getattr(settings, 'VIDEO_THUMBNAIL_WIDTH', 360)
 
-    temp_dir = tempfile.gettempdir()
-    temp_input = os.path.join(temp_dir, f'input_{video_file.name}')
-    temp_output = os.path.join(temp_dir, f'output_{os.path.splitext(video_file.name)[0]}.mp4')
-    temp_thumb = os.path.join(temp_dir, f'thumb_{os.path.splitext(video_file.name)[0]}.jpg')
+    temp_dir = tempfile.mkdtemp(prefix='story_')
+    temp_input = os.path.join(temp_dir, 'input')
+    temp_output = os.path.join(temp_dir, 'output.mp4')
+    temp_thumb = os.path.join(temp_dir, 'thumb.jpg')
 
     with open(temp_input, 'wb') as f:
         for chunk in video_file.chunks():
@@ -192,8 +191,8 @@ def process_video_with_thumbnail(
     ]
 
     try:
-        subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
-        subprocess.run(thumb_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+        subprocess.run(thumb_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=FFMPEG_TIMEOUT_SECONDS)
 
         with open(temp_output, 'rb') as f:
             video_content = f.read()
@@ -209,12 +208,7 @@ def process_video_with_thumbnail(
     except subprocess.CalledProcessError as e:
         raise ValueError(f"Video processing failed: {e.stderr.decode(errors='ignore')}")
     finally:
-        for p in (temp_input, temp_output, temp_thumb):
-            try:
-                if os.path.exists(p):
-                    os.remove(p)
-            except Exception:
-                pass
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def extract_thumbnail_from_video_path(
@@ -230,9 +224,9 @@ def extract_thumbnail_from_video_path(
         ContentFile (jpg)
     """
     thumbnail_width = thumbnail_width or getattr(settings, 'VIDEO_THUMBNAIL_WIDTH', 360)
-    temp_dir = tempfile.gettempdir()
+    temp_dir = tempfile.mkdtemp(prefix='story_')
     base = os.path.splitext(os.path.basename(video_path))[0]
-    temp_thumb = os.path.join(temp_dir, f'thumb_{base}.jpg')
+    temp_thumb = os.path.join(temp_dir, 'thumb.jpg')
 
     thumb_cmd = [
         'ffmpeg',
@@ -246,23 +240,15 @@ def extract_thumbnail_from_video_path(
     ]
 
     try:
-        subprocess.run(thumb_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        subprocess.run(thumb_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=FFMPEG_TIMEOUT_SECONDS)
         with open(temp_thumb, 'rb') as f:
             thumb_content = f.read()
         filename = name or (base + '.jpg')
         return ContentFile(thumb_content, name=filename)
     finally:
-        try:
-            if os.path.exists(temp_thumb):
-                os.remove(temp_thumb)
-        except Exception:
-            pass
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
-import os
-import tempfile
-import subprocess
 from uuid import uuid4
-from django.core.files.base import ContentFile
 
 
 def generate_video_thumbnail(video_file):
@@ -293,7 +279,8 @@ def generate_video_thumbnail(video_file):
             command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            check=True
+            check=True,
+            timeout=FFMPEG_TIMEOUT_SECONDS,
         )
 
         with open(output_path, "rb") as f:
@@ -302,7 +289,7 @@ def generate_video_thumbnail(video_file):
         return thumbnail_content
 
     except Exception as e:
-        print("Thumbnail generation failed:", e)
+        logger.warning("Thumbnail generation failed: %s", e)
         return None
 
     finally:

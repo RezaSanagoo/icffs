@@ -76,6 +76,18 @@ export interface StoryInsights {
   }>
   followersReach?: number
   nonFollowersReach?: number
+  // Optional extra metrics (configured via StoryInsightsOption)
+  likes?: number
+  replies?: number
+  shares?: number
+  navigation_total?: number
+  forward?: number
+  next_story?: number
+  exited?: number
+  profile_activity?: number
+  follows?: number
+  followers_percentage?: number
+  non_followers_percentage?: number
 }
 
 export interface Settings {

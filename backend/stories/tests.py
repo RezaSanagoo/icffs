@@ -5,7 +5,12 @@ from rest_framework.test import APIClient
 from rest_framework import status
 from .models import Profile, Story, StoryView, Highlight
 from .serializers import ProfileSerializer
+from django.contrib.auth.models import User
+import os
+import shutil
+import subprocess
 import tempfile
+from unittest import skipUnless
 from PIL import Image
 from io import BytesIO
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -102,8 +107,9 @@ class StoryAPITestCase(TestCase):
         self.story.duration = 7
         self.story.save(update_fields=['duration'])
 
-        self.client.session['active_profile_id'] = str(self.profile.id)
-        self.client.session.save()
+        session = self.client.session
+        session['active_profile_id'] = str(self.profile.id)
+        session.save()
 
         response = self.client.get('/api/stories/archive/')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -128,13 +134,83 @@ class StoryAPITestCase(TestCase):
         self.assertIn(str(self.story.id), story_ids)
         self.assertNotIn(str(expired_story.id), story_ids)
     
-    def test_create_story(self):
-        """Test creating a story."""
+    def test_anonymous_cannot_create_story(self):
+        """Story creation is reserved for staff sessions."""
         image = create_test_image()
         response = self.client.post('/api/stories/', {'media': image}, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Story.objects.count(), 1)
+
+    def test_staff_create_requires_video(self):
+        staff = User.objects.create_user('staff', password='pw-12345!', is_staff=True)
+        self.client.force_login(staff)
+        image = create_test_image()
+        response = self.client.post('/api/stories/', {'media': image}, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @skipUnless(shutil.which('ffmpeg'), 'ffmpeg not installed')
+    def test_staff_can_create_video_story(self):
+        staff = User.objects.create_user('staff', password='pw-12345!', is_staff=True)
+        self.client.force_login(staff)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'clip.mp4')
+            subprocess.run(
+                ['ffmpeg', '-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=1', '-y', path],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+            )
+            with open(path, 'rb') as fh:
+                video = SimpleUploadedFile('video.mp4', fh.read(), content_type='video/mp4')
+        response = self.client.post('/api/stories/', {'media': video}, format='multipart')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertIn('id', response.data)
-        self.assertIn('mediaUrl', response.data)
+        story = Story.objects.get(pk=response.data['id'])
+        self.assertTrue(story.thumbnail)
+
+    def test_stories_cannot_be_modified_or_deleted(self):
+        url = f'/api/stories/{self.story.id}/'
+        self.assertEqual(self.client.delete(url).status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(
+            self.client.patch(url, {'tag': 'x'}, format='json').status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        self.assertTrue(Story.objects.filter(pk=self.story.pk).exists())
+
+    def test_view_sanitizes_input(self):
+        response = self.client.post(
+            f'/api/stories/{self.story.id}/view/',
+            {'viewer_name': 'x' * 1000},
+            HTTP_X_FORWARDED_FOR='not-an-ip',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        view = StoryView.objects.get()
+        self.assertEqual(len(view.viewer_name), 255)
+        self.assertIsNone(view.viewer_ip)
+
+    def test_view_unknown_story_returns_404(self):
+        response = self.client.post('/api/stories/not-a-uuid/view/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_interaction_with_invalid_element_returns_404(self):
+        response = self.client.post(
+            f'/api/stories/{self.story.id}/interaction/', {'element_id': 'abc'}
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_set_active_with_invalid_id_returns_404(self):
+        response = self.client.post('/api/profile/set_active/', {'profile_id': 'abc'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_list_query_count_does_not_grow_with_stories(self):
+        for _ in range(5):
+            Story.objects.create(
+                profile=self.profile,
+                media=create_test_image(),
+                media_type='image',
+                expires_at=timezone.now() + timedelta(hours=24),
+            )
+        # session lookup is skipped (no cookie): profile + stories + elements
+        with self.assertNumQueries(3):
+            response = self.client.get('/api/stories/')
+        self.assertEqual(len(response.data['stories']), 6)
     
     def test_register_view(self):
         """Test registering a story view."""
@@ -181,11 +257,11 @@ class StoryAPITestCase(TestCase):
         self.assertIn('insights', response.data)
         
         insights = response.data['insights']
-        self.assertEqual(insights['total_views'], 3)
-        self.assertEqual(insights['unique_viewers'], 2)
+        self.assertEqual(insights['totalViews'], 3)
+        self.assertEqual(insights['uniqueViewers'], 2)
         self.assertEqual(insights['reach'], 2)
         self.assertEqual(insights['impressions'], 3)
-        self.assertIn('views_timeline', insights)
+        self.assertIn('viewsTimeline', insights)
         self.assertIn('viewers', insights)
 
 

@@ -38,11 +38,6 @@ class StoryInsightsOption(models.Model):
     def __str__(self):
         return f"{self.name} ({self.key})"
 
-# --- StoryInsightsOption model for customizable analytics fields ---
-import uuid
-from django.db import models
-from django.utils import timezone
-from django.conf import settings
 
 
 class Profile(models.Model):
@@ -145,14 +140,18 @@ class Story(models.Model):
                 hours=getattr(settings, 'STORY_EXPIRATION_HOURS', 24)
             )
 
-        should_generate_thumbnail = False
+        # Only regenerate the thumbnail when the video actually changed and no
+        # new thumbnail was supplied alongside it. Story pk is a UUID with a
+        # default, so use _state.adding (not self.pk) to detect new rows.
+        media_changed = True
+        thumbnail_supplied = bool(self.thumbnail)
+        if not self._state.adding:
+            old_story = Story.objects.filter(pk=self.pk).only('media', 'thumbnail').first()
+            if old_story:
+                media_changed = old_story.media != self.media
+                thumbnail_supplied = bool(self.thumbnail) and old_story.thumbnail != self.thumbnail
 
-        if self.pk:
-            old_story = Story.objects.filter(pk=self.pk).first()
-            if old_story and old_story.media != self.media:
-                should_generate_thumbnail = True
-        else:
-            should_generate_thumbnail = True
+        should_generate_thumbnail = media_changed and not thumbnail_supplied
 
         super().save(*args, **kwargs)
 

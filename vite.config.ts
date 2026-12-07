@@ -17,7 +17,19 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    // Don't publish the full source code next to the production bundle.
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        // Long-lived vendor chunks: they stay cached across app deploys.
+        manualChunks: {
+          react: ['react', 'react-dom', 'react-router-dom'],
+          query: ['@tanstack/react-query'],
+          charts: ['recharts'],
+          motion: ['framer-motion'],
+        },
+      },
+    },
   }
 })
 

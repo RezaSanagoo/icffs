@@ -1,16 +1,17 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
-import BottomNav from './components/BottomNav'
-import ProfileSwitcher from './components/ProfileSwitcher'
-import StatusBar from './components/StatusBar'
-import Feed from './pages/Feed'
 import Profile from './pages/Profile'
-import Stories from './pages/Stories'
-import StoryInsights from './pages/StoryInsights'
-import Settings from './pages/Settings'
-import Search from './pages/Search'
-import Activity from './pages/Activity'
-import StoriesArchive from './pages/StoriesArchive'
 import { ThemeProvider } from './context/ThemeContext'
+
+// The profile page is the landing route, so it ships in the main bundle.
+// Other pages (charts, story viewer, ...) load on demand.
+const Feed = lazy(() => import('./pages/Feed'))
+const Stories = lazy(() => import('./pages/Stories'))
+const StoryInsights = lazy(() => import('./pages/StoryInsights'))
+const Settings = lazy(() => import('./pages/Settings'))
+const Search = lazy(() => import('./pages/Search'))
+const Activity = lazy(() => import('./pages/Activity'))
+const StoriesArchive = lazy(() => import('./pages/StoriesArchive'))
 
 function App() {
   return (
@@ -19,6 +20,7 @@ function App() {
       {/* <div className="p-2">
         <ProfileSwitcher />
       </div> */}
+        <Suspense fallback={null}>
         <Routes>
         <Route path="/feed" element={<Feed />} />
         <Route path="/search" element={<Search />} />
@@ -30,6 +32,7 @@ function App() {
         <Route path="/archive/stories" element={<StoriesArchive />} />
         <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </div>
     </ThemeProvider>
   )

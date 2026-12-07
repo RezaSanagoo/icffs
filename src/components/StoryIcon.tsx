@@ -74,7 +74,7 @@ export default function InstagramStoryView() {
 
 // ─── استایل‌ها ──────────────────────────────────────────
 
-const s = {
+const s: Record<string, React.CSSProperties> = {
   screen: {
     width: 390,
     height: 844,
